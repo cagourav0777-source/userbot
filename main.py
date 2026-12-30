@@ -7,377 +7,281 @@ from datetime import datetime, timezone, timedelta
 loop = asyncio.new_event_loop()
 asyncio.set_event_loop(loop)
 
-from pyrogram import Client, filters, idle
+from pyrogram import Client, enums, filters, idle
 
 # Indian Timezone (IST: UTC + 5:30)
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # --- CREDENTIALS (RENDER ENVIRONMENT VARIABLES) ---
 API_ID = int(os.getenv("API_ID", "0"))
-API_HASH = os.getenv("API_HASH", "")
-SESSION_STRING = os.getenv("SESSION_STRING")
+API_HASH = os.getenv("API_HASH", "").strip()
+SESSION_STRING = (
+    os.getenv("SESSION_STRING") or os.getenv("STRING_STRING") or os.getenv("STRING_SESSION") or ""
+).strip().strip('"').strip("'").strip("`")
 
 if not API_ID or not API_HASH:
     raise ValueError("❌ ERROR: 'API_ID' / 'API_HASH' environment variables missing hain!")
 
 if not SESSION_STRING:
-    raise ValueError("❌ ERROR: Render ke Environment Variables me 'SESSION_STRING' missing hai!")
+    raise ValueError("❌ ERROR: Render ke Environment Variables me 'SESSION_STRING' ya 'STRING_SESSION' missing hai!")
 
 app = Client(
-    "my_account_session",
+    "bday_instant_session",
     api_id=API_ID,
     api_hash=API_HASH,
-    session_string=SESSION_STRING
+    session_string=SESSION_STRING,
 )
 
-# AFK State Management
-IS_AFK = False
-AFK_REASON = ""
-AFK_START_TIME = 0.0
-AFK_USERS = {}
-AFK_COOLDOWN = 15
+ACTIVE_BDAY_CHATS = set()
+WAITING_FOR_REPLY = {}
+VOICE_NOTE_MSG_ID = None  # Optional: Saved Messages se voice note message ID
 
-# Profile Backup State
-IS_CLONED = False
-ORIGINAL_PROFILE = {
-    "first_name": "",
-    "last_name": "",
-    "bio": "",
-    "photo": None,
-}
+# ================= BIRTHDAY DATA =================
+INTRO_STEPS = [
+    "Connecting to Bestie Server... 📡",
+    "Collecting memories & inside jokes... 45% 🗂️",
+    "Loading 25+ compliments just for you... 100% ✨",
+    "Birthday Mode Activated! 👑🔥",
+]
 
-PREFIX = ["."]
+MINUTE_WISHES = [
+    "10 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ɪɴ ᴀᴅᴠᴀɴᴄᴇ ᴛᴏ ᴛʜᴇ ᴘᴇʀsᴏɴ ᴡʜᴏ ᴍᴀᴋᴇs ᴇᴠᴇʀʏ ᴏʀᴅɪɴᴀʀʏ ᴅᴀʏ ʙʀɪɢʜᴛᴇʀ! ✨🌙\n`[▓░░░░░░░░░] 10%`",
+    "9.5 ᴍɪɴ ʟᴇғᴛ — ʙɪʀᴛʜᴅᴀʏ ʟᴏᴀᴅɪɴɢ... ᴀɴᴅ ʏᴇs, ʏᴏᴜ'ʀᴇ ɢᴇᴛᴛɪɴɢ ᴀ ʟᴏᴛ ᴏғ sᴘᴀᴍ ᴛᴏɴɪɢʜᴛ! 😂📲",
+    "9 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ ᴍʏ ғᴀᴠᴏᴜʀɪᴛᴇ ɴᴏᴛɪғɪᴄᴀᴛɪᴏɴ ᴏɴ ᴛᴇʟᴇɢʀᴀᴍ. 🤍📩\n`[▓▓░░░░░░░░] 20%`",
+    "8.5 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴍʏ ᴄᴜᴛᴇ ʙʜᴏᴏᴛɴɪ! ᴏɴʟɪɴᴇ ᴍɪʟᴋᴇ ʙʜɪ ᴅɪɴ ʙᴀɴᴀ ᴅᴇᴛɪ ʜᴀɪ. 😄👻",
+    "8 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ sᴏᴍᴇᴏɴᴇ ɢᴇɴᴜɪɴᴇʟʏ ᴋɪɴᴅ, ᴄᴀʟᴍ, ᴀɴᴅ ᴇғғᴏʀᴛʟᴇssʟʏ sᴘᴇᴄɪᴀʟ. 🫶🌿\n`[▓▓▓░░░░░░░] 30%`",
+    "7.5 ᴍɪɴ ʟᴇғᴛ — ᴛʜᴀɴᴋ ʏᴏᴜ ғᴏʀ ʜᴀɴᴅʟɪɴɢ ᴀʟʟ ᴍʏ ʀᴀɴᴅᴏᴍ ɴᴏɴsᴇɴsᴇ ᴡɪᴛʜ sᴏ ᴍᴜᴄʜ ᴘᴀᴛɪᴇɴᴄᴇ. 🥹✨",
+    "7 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ! ᴛᴀʟᴋɪɴɢ ᴛᴏ ʏᴏᴜ ɪs ʜᴏɴᴇsᴛʟʏ ᴛʜᴇ ᴇᴀsɪᴇsᴛ ᴘᴀʀᴛ ᴏғ ᴍʏ ᴅᴀʏ. 🥹💬\n`[▓▓▓▓░░░░░░] 40%`",
+    "6.5 ᴍɪɴ ʟᴇғᴛ — ɪɴɴᴏᴄᴇɴᴛ ғᴀᴄᴇ, ᴛᴏᴛᴀʟ ᴛʀᴏᴜʙʟᴇᴍᴀᴋᴇʀ ʙʀᴀɪɴ — sᴏʀʀʏ, ʙʀᴀɪɴ ᴛᴏʜ ʜᴀɪ ʜɪ ɴᴀʜɪ, ɪ ᴋɴᴏᴡ ᴛʜᴇ ᴛʀᴜᴛʜ! 😂🤍",
+    "6 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ ᴛʜᴇ ɢɪʀʟ ᴡɪᴛʜ ᴛʜᴇ ʙᴇsᴛ ᴠɪʙᴇ ᴀɴᴅ ᴛʜᴇ ᴘʀᴇᴛᴛɪᴇsᴛ sᴍɪʟᴇ. 🌸🦋\n`[▓▓▓▓▓░░░░░] 50%`",
+    "5.5 ᴍɪɴ ʟᴇғᴛ — ʜᴀʟғᴡᴀʏ ᴛʜᴇʀᴇ! sᴍɪʟᴇ ᴀ ʟɪᴛᴛʟᴇ, ɪᴛ's ᴀʟᴍᴏsᴛ ʏᴏᴜʀ ᴅᴀʏ. 😊🎉",
+    "5 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴄʜᴜᴅᴀɪʟ😂🤍. sᴏ ɢʟᴀᴅ ᴡᴇ ᴍᴇᴛ ᴏɴʟɪɴᴇ! 🫂✨\n`[▓▓▓▓▓▓░░░░] 60%`",
+    "4.5 ᴍɪɴ ʟᴇғᴛ — ᴡᴏʀʟᴅ's sᴛʀᴇss ᴏɴ ᴏɴᴇ sɪᴅᴇ, ᴀɴᴅ ʟᴀᴜɢʜɪɴɢ ᴡɪᴛʜ ʏᴏᴜ ᴏɴ ᴛʜᴇ ᴏᴛʜᴇʀ. 😄💫",
+    "4 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴘɢʟ 'ᴘʏᴀʀ sᴇ'. ɴᴇᴠᴇʀ ᴄʜᴀɴɢᴇ ᴛʜᴇ ᴡᴀʏ ʏᴏᴜ ᴄᴀʀᴇ ᴀʙᴏᴜᴛ ᴘᴇᴏᴘʟᴇ. 👑💖\n`[▓▓▓▓▓▓▓░░░] 70%`",
+    "3.5 ᴍɪɴ ʟᴇғᴛ — ᴍᴀʏ ᴛʜɪs ʏᴇᴀʀ ʙᴇ ʏᴏᴜʀ ʜᴀᴘᴘɪᴇsᴛ, ᴄᴀʟᴍᴇsᴛ, ᴀɴᴅ ʙᴇsᴛ ᴏɴᴇ ʏᴇᴛ. 🌈🤍",
+    "3 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ! ʏᴏᴜ ᴅᴇsᴇʀᴠᴇ ᴇᴠᴇʀʏ ʙɪᴛ ᴏғ ᴘᴇᴀᴄᴇ ᴀɴᴅ ʜᴀᴘᴘɪɴᴇss ᴄᴏᴍɪɴɢ ʏᴏᴜʀ ᴡᴀʏ. 🕊️💫\n`[▓▓▓▓▓▓▓▓░░] 80%`",
+    "2.5 ᴍɪɴ ʟᴇғᴛ — ɴᴏ ᴍᴀᴛᴛᴇʀ ʜᴏᴡ ᴍᴜᴄʜ ɪ ᴛᴇᴀsᴇ ʏᴏᴜ, ʏᴏᴜ ᴋɴᴏᴡ ʏᴏᴜ'ʀᴇ sᴜᴘᴇʀ ᴘʀᴇᴄɪᴏᴜs. 🫶😊",
+    "2 ᴍɪɴ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ sᴏᴍᴇᴏɴᴇ ᴛʀᴜʟʏ ʀᴀʀᴇ. ʀᴇᴀʟʟʏ ʟᴜᴄᴋʏ ᴛᴏ ʜᴀᴠᴇ ʏᴏᴜ ᴀs ᴍʏ ʙᴇsᴛɪᴇ. 💎🤍\n`[▓▓▓▓▓▓▓▓▓░] 90%`",
+    "1.5 ᴍɪɴ ʟᴇғᴛ — ɢᴇᴛ ʀᴇᴀᴅʏ ᴘɢʟ ʙʜᴏᴏᴛɴɪ... ғɪɴᴀʟ sᴛʀᴇᴛᴄʜ! ⏳🔥",
+]
 
+FAST_WISHES = [
+    "85 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ ᴍʏ ғᴀᴠᴏᴜʀɪᴛᴇ ᴘɢʟ! 😊✨",
+    "80 sᴇᴄ ʟᴇғᴛ — ʏᴏᴜ'ʀᴇ ʟɪᴛᴇʀᴀʟʟʏ ɢᴏᴏᴅ ᴠɪʙᴇs ɪɴ ʜᴜᴍᴀɴ ғᴏʀᴍ! 🌸💫",
+    "75 sᴇᴄ ʟᴇғᴛ — ᴛʜᴀɴᴋs ғᴏʀ ʙᴇɪɴɢ ᴍʏ ᴘᴀʀᴛɴᴇʀ-ɪɴ-ᴄʜᴀᴏs! 😂🤍",
+    "70 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴅʀᴀᴍᴀ ǫᴜᴇᴇɴ! 👑😄",
+    "65 sᴇᴄ ʟᴇғᴛ — ᴋᴇᴇᴘ ᴛʜᴀᴛ sᴍɪʟᴇ ᴏɴ, ɪᴛ sᴜɪᴛs ʏᴏᴜ ᴛʜᴇ ᴍᴏsᴛ! 🌷✨",
+    "1 ᴍɪɴ ʟᴇғᴛ — ᴀʟᴍᴏsᴛ ᴛɪᴍᴇ! ʏᴏᴜʀ sᴘᴇᴄɪᴀʟ ᴅᴀʏ ɪs ᴀʙᴏᴜᴛ ᴛᴏ ʙᴇɢɪɴ... ⏳🔥",
+    "55 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ ᴍʏ ғᴀᴠᴏᴜʀɪᴛᴇ ʜᴜᴍᴀɴ! 🫶✨",
+    "50 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴘʀɪɴᴄᴇss! 👑🌷",
+    "45 sᴇᴄ ʟᴇғᴛ — ʏᴏᴜ ʜᴀᴠᴇ ᴛʜᴇ ᴘʀᴇᴛᴛɪᴇsᴛ ʜᴇᴀʀᴛ, ɢᴇɴᴜɪɴᴇʟʏ! 💖🦋",
+    "40 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ ᴍʏ sᴀғᴇsᴛ sᴘᴀᴄᴇ! 🧸🤍",
+    "35 sᴇᴄ ʟᴇғᴛ — ᴛʜᴀɴᴋ ʏᴏᴜ ғᴏʀ ᴀʟᴡᴀʏs ʙᴇɪɴɢ sᴏ ʀᴇᴀʟ ᴡɪᴛʜ ᴍᴇ! 🌟💬",
+    "30 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ! sᴛᴀʏ ᴛʜɪs ᴍᴀɢɪᴄᴀʟ ᴀʟᴡᴀʏs. 🪄✨",
+    "25 sᴇᴄ ʟᴇғᴛ — ɴᴏ ᴏɴᴇ ᴍᴀᴛᴄʜᴇs ʏᴏᴜʀ ᴠɪʙᴇ, sᴇʀɪᴏᴜsʟʏ! 💎👑",
+    "20 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴏ ᴛʜᴇ sᴡᴇᴇᴛᴇsᴛ sᴏᴜʟ! 🎀💫",
+    "15 sᴇᴄ ʟᴇғᴛ — ɢᴇᴛ ʀᴇᴀᴅʏ... ᴛʜᴇ ʙᴇsᴛ ᴅᴀʏ sᴛᴀʀᴛs ɪɴ sᴇᴄᴏɴᴅs! ⏳🎉",
+]
 
-# ================= HELPER FUNCTIONS =================
-def get_readable_time(seconds: int) -> str:
-    if seconds < 60:
-        return f"{seconds}s"
-    days, seconds = divmod(seconds, 86400)
-    hours, seconds = divmod(seconds, 3600)
-    minutes, seconds = divmod(seconds, 60)
+FINAL_COUNTDOWN = [
+    "10 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ғᴀᴠᴏᴜʀɪᴛᴇ ᴘᴇʀsᴏɴ! 🫶✨",
+    "9 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴘʀᴇᴛᴛʏ sᴏᴜʟ! 🌸💫",
+    "8 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴍʏ ʙᴇsᴛɪᴇ! 🫂🤍",
+    "7 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, sᴛᴀʏ ʜᴀᴘᴘʏ ᴀʟᴡᴀʏs! 😊🌈",
+    "6 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ʏᴏᴜ'ʀᴇ ᴛʀᴜʟʏ sᴘᴇᴄɪᴀʟ! 💎✨",
+    "5 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴘʀɪɴᴄᴇss! 👑💗",
+    "4 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, ᴋᴇᴇᴘ sʜɪɴɪɴɢ! 🌟🦋",
+    "3 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ, sᴏ ɢʀᴀᴛᴇғᴜʟ ғᴏʀ ʏᴏᴜ! 🥹🤍",
+    "2 sᴇᴄ ʟᴇғᴛ — ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ... ⏳💓",
+    "1 sᴇᴄ ʟᴇғᴛ — ʜᴇʀᴇ ᴡᴇ ɢᴏ! 🎉✨",
+]
 
-    parts = []
-    if days > 0:
-        parts.append(f"{days}d")
-    if hours > 0:
-        parts.append(f"{hours}h")
-    if minutes > 0:
-        parts.append(f"{minutes}m")
-    if seconds > 0 and days == 0:
-        parts.append(f"{seconds}s")
-
-    return " ".join(parts)
-
-
-async def safe_edit(message, text):
-    """edit_text fail hone par crash na ho."""
-    try:
-        return await message.edit_text(text)
-    except Exception:
-        return message
-
-
-async def delete_after_delay(message, delay: int = 120):
-    """Background task: 120 seconds (2 mins) baad auto-delete karega."""
-    try:
-        await asyncio.sleep(delay)
-        await message.delete()
-    except Exception:
-        pass
-
-
-# =========================================================
-#  GROUP 0  ->  COMMANDS
-# =========================================================
-
-# ================= 1. AFK ON / OFF =================
-@app.on_message(filters.me & filters.command("afk", prefixes=PREFIX), group=0)
-async def set_afk(client, message):
-    global IS_AFK, AFK_REASON, AFK_START_TIME
-    IS_AFK = True
-    AFK_USERS.clear()
-    AFK_START_TIME = time.time()
-    current_ist = datetime.now(IST).strftime("%I:%M %p")
-
-    _, _, custom_reason = (message.text or "").partition(" ")
-    clean_reason = custom_reason.strip()
-    if clean_reason:
-        AFK_REASON = clean_reason
-    else:
-        AFK_REASON = "Away from keyboard"
-
-    await safe_edit(
-        message,
-        "💤 **ᴀғᴋ ᴍᴏᴅᴇ ᴀᴄᴛɪᴠᴀᴛᴇᴅ** 💤\n\n"
-        f"📍 **ʀᴇᴀsᴏɴ :** `{AFK_REASON}`\n"
-        f"🕒 **sɪɴᴄᴇ :** `{current_ist}`"
-    )
-
-
-@app.on_message(filters.me & filters.command(["unafk", "back"], prefixes=PREFIX), group=0)
-async def manual_unafk(client, message):
-    global IS_AFK
-    IS_AFK = False
-    AFK_USERS.clear()
-    await safe_edit(message, "⚡ **ɪ'ᴍ ʙᴀᴄᴋ ᴏɴʟɪɴᴇ ɴᴏᴡ!** 👋")
-
-
-# ================= 2. CLONE & REVERT =================
-@app.on_message(filters.me & filters.command(["copy", "clone"], prefixes=PREFIX), group=0)
-async def copy_profile(client, message):
-    global IS_CLONED
-
-    if not message.reply_to_message or not message.reply_to_message.from_user:
-        await safe_edit(message, "❌ Kisi user ke message par reply karke `.clone` likho.")
-        return
-
-    status_msg = await safe_edit(message, "🔄 **Cloning profile...**")
-
-    try:
-        if not IS_CLONED:
-            me = await client.get_chat("me")
-            ORIGINAL_PROFILE["first_name"] = me.first_name or ""
-            ORIGINAL_PROFILE["last_name"] = me.last_name or ""
-            ORIGINAL_PROFILE["bio"] = me.bio or ""
-            ORIGINAL_PROFILE["photo"] = None
-
-            try:
-                my_photos = [p async for p in client.get_chat_photos("me", limit=1)]
-                if my_photos:
-                    ORIGINAL_PROFILE["photo"] = await client.download_media(
-                        my_photos[0].file_id,
-                        file_name="original_dp.jpg"
-                    )
-            except Exception:
-                pass
-
-            IS_CLONED = True
-
-        target_user = message.reply_to_message.from_user
-        target_chat = await client.get_chat(target_user.id)
-
-        await client.update_profile(
-            first_name=target_chat.first_name or "User",
-            last_name=target_chat.last_name or "",
-            bio=target_chat.bio or ""
-        )
-
-        try:
-            photos = [p async for p in client.get_chat_photos(target_chat.id, limit=1)]
-            if photos:
-                photo_path = await client.download_media(photos[0].file_id)
-                await client.set_profile_photo(photo=photo_path)
-                if photo_path and os.path.exists(photo_path):
-                    os.remove(photo_path)
-        except Exception:
-            pass
-
-        await safe_edit(status_msg, "✅ **Profile Cloned Successfully!**")
-    except Exception as e:
-        await safe_edit(status_msg, f"❌ **Error:** `{type(e).__name__}: {e}`")
-
-
-@app.on_message(filters.me & filters.command(["revert", "restore"], prefixes=PREFIX), group=0)
-async def revert_profile(client, message):
-    global IS_CLONED
-
-    if not IS_CLONED:
-        await safe_edit(message, "❌ Koi clone backup nahi mila.")
-        return
-
-    status_msg = await safe_edit(message, "🔄 **Reverting profile...**")
-
-    try:
-        await client.update_profile(
-            first_name=ORIGINAL_PROFILE["first_name"] or "User",
-            last_name=ORIGINAL_PROFILE["last_name"],
-            bio=ORIGINAL_PROFILE["bio"]
-        )
-
-        try:
-            current = [p async for p in client.get_chat_photos("me", limit=1)]
-            if current:
-                await client.delete_profile_photos(current[0].file_id)
-        except Exception:
-            pass
-
-        old_dp = ORIGINAL_PROFILE.get("photo")
-        if old_dp and os.path.exists(old_dp):
-            try:
-                await client.set_profile_photo(photo=old_dp)
-                os.remove(old_dp)
-            except Exception:
-                pass
-
-        IS_CLONED = False
-        await safe_edit(status_msg, "✅ **Profile Restored!**")
-    except Exception as e:
-        await safe_edit(status_msg, f"❌ **Error:** `{type(e).__name__}: {e}`")
-
-
-# ================= 3. PURGE =================
-@app.on_message(filters.me & filters.command("purge", prefixes=PREFIX), group=0)
-async def purge_messages(client, message):
-    if not message.reply_to_message:
-        await safe_edit(message, "❌ Jahan se purge start karna hai us message par reply karo.")
-        return
-
-    chat_id = message.chat.id
-    target_msg_id = message.reply_to_message.id
-    cmd_msg_id = message.id
-
-    msg_ids = []
-    try:
-        async for msg in client.get_chat_history(chat_id):
-            if msg.id > cmd_msg_id:
-                continue
-            msg_ids.append(msg.id)
-            if msg.id <= target_msg_id:
-                break
-    except Exception as e:
-        await safe_edit(message, f"❌ **Error:** `{e}`")
-        return
-
-    deleted_count = 0
-    for i in range(0, len(msg_ids), 100):
-        batch = msg_ids[i:i + 100]
-        try:
-            deleted_count += await client.delete_messages(chat_id, batch)
-        except Exception:
-            pass
-        await asyncio.sleep(0.2)
-
-    actual_deleted = max(0, deleted_count - 1)
-    try:
-        status = await client.send_message(chat_id, f"🗑 **Purged {actual_deleted} messages!**")
-        await asyncio.sleep(3)
-        await status.delete()
-    except Exception:
-        pass
-
-
-# ================= 4. PURGEME =================
-@app.on_message(filters.me & filters.command(["purgeme", "pme"], prefixes=PREFIX), group=0)
-async def purge_me_messages(client, message):
-    _, _, raw_count = (message.text or "").partition(" ")
-    raw_count = raw_count.strip()
-    if raw_count.isdigit():
-        count = int(raw_count)
-    else:
-        count = 1
-
-    if count <= 0:
-        await safe_edit(message, "❌ Count kam se kam 1 hona chahiye.")
-        return
-
-    chat_id = message.chat.id
-    cmd_id = message.id
-    msg_ids = []
-
-    try:
-        async for msg in client.get_chat_history(chat_id, limit=max(count * 5, 50)):
-            if msg.id == cmd_id:
-                continue
-            if msg.outgoing or (msg.from_user and msg.from_user.is_self):
-                msg_ids.append(msg.id)
-                if len(msg_ids) >= count:
-                    break
-    except Exception as e:
-        await safe_edit(message, f"❌ **Error:** `{type(e).__name__}: {e}`")
-        return
-
-    msg_ids.append(cmd_id)
-    deleted = 0
-
-    for i in range(0, len(msg_ids), 100):
-        batch = msg_ids[i:i + 100]
-        try:
-            deleted += await client.delete_messages(chat_id, batch)
-        except Exception:
-            pass
-        await asyncio.sleep(0.2)
-
-    actual_deleted = max(0, deleted - 1)
-    try:
-        status = await client.send_message(chat_id, f"🗑 **Deleted {actual_deleted} of your messages!**")
-        await asyncio.sleep(3)
-        await status.delete()
-    except Exception:
-        pass
-
-
-# ================= 5. PING =================
-@app.on_message(filters.me & filters.command("ping", prefixes=PREFIX), group=0)
-async def ping_cmd(client, message):
-    start = time.time()
-    m = await safe_edit(message, "🏓 **Pinging...**")
-    ms = (time.time() - start) * 1000
-    await safe_edit(m, f"🏓 **Pong!** `{ms:.0f} ms`")
-
-
-# =========================================================
-#  GROUP 1  ->  DM me khud message bhejo to Auto-Unafk
-# =========================================================
-@app.on_message(filters.me & filters.private, group=1)
-async def auto_unafk_on_message(client, message):
-    global IS_AFK
-    if not IS_AFK:
-        return
-
-    text = message.text or message.caption or ""
-    if text.startswith(".") or text.startswith("/"):
-        return
-
-    IS_AFK = False
-    AFK_USERS.clear()
-
-    try:
-        status_msg = await message.reply_text("⚡ **ɪ'ᴍ ʙᴀᴄᴋ ᴏɴʟɪɴᴇ ɴᴏᴡ!** 👋")
-        await asyncio.sleep(3)
-        await status_msg.delete()
-    except Exception:
-        pass
-
-
-# =========================================================
-#  GROUP 2  ->  AFK Auto-Reply (DMs) + 2 Min Auto-Delete
-# =========================================================
-@app.on_message(
-    filters.private & filters.incoming & ~filters.me & ~filters.bot & ~filters.service,
-    group=2
+FINAL_MESSAGE = (
+    "ʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴘʀɪɴᴄᴇss 👑🎂\n"
+    "`[▓▓▓▓▓▓▓▓▓▓] 100% — ᴜɴʟᴏᴄᴋᴇᴅ! 🎉`\n\n"
+    "ᴡᴇ ᴍᴇᴛ ᴏɴʟɪɴᴇ, ᴀɴᴅ sᴏᴍᴇʜᴏᴡ ʏᴏᴜ ʙᴇᴄᴀᴍᴇ ᴏɴᴇ ᴏғ ᴛʜᴇ ʙᴇsᴛ ᴀɴᴅ ᴍᴏsᴛ sᴘᴇᴄɪᴀʟ ᴘᴇᴏᴘʟᴇ ɪɴ ᴍʏ ʟɪғᴇ. "
+    "ᴛʜᴀɴᴋ ʏᴏᴜ ғᴏʀ ᴀʟʟ ᴛʜᴇ ʟᴀᴜɢʜs, ᴛʜᴇ ʟᴀᴛᴇ ᴛᴀʟᴋs, ᴀɴᴅ ᴊᴜsᴛ ʙᴇɪɴɢ ʏᴏᴜʀ ɢᴇɴᴜɪɴᴇ sᴇʟғ. 🫂💫\n\n"
+    "ɪ ʜᴏᴘᴇ ᴛʜɪs ɴᴇᴡ ʏᴇᴀʀ ʙʀɪɴɢs ʏᴏᴜ ᴇɴᴅʟᴇss ᴘᴇᴀᴄᴇ, ɢᴏᴏᴅ ʜᴇᴀʟᴛʜ, ᴀɴᴅ ᴇᴠᴇʀʏᴛʜɪɴɢ ʏᴏᴜʀ ʜᴇᴀʀᴛ ǫᴜɪᴇᴛʟʏ ᴡɪsʜᴇs ғᴏʀ. "
+    "ᴀʟᴡᴀʏs sᴛᴀʏ ʜᴀᴘᴘʏ — ʏᴏᴜ ᴅᴇsᴇʀᴠᴇ ᴛʜᴇ ᴠᴇʀʏ ʙᴇsᴛ! 🤍🌸"
 )
-async def afk_reply_handler(client, message):
-    if not IS_AFK:
-        return
-    if not message.from_user:
-        return
 
-    user_id = message.from_user.id
-    current_time = time.time()
-    last_reply_time = AFK_USERS.get(user_id, 0)
+SPOILER_MESSAGE = (
+    "|| ᴏɴᴇ ᴘʀᴏᴍɪsᴇ ғᴏʀ ᴛʜɪs ʏᴇᴀʀ: ɴᴏ ᴍᴀᴛᴛᴇʀ ʜᴏᴡ ʙᴜsʏ ʟɪғᴇ ɢᴇᴛs, ɪ'ᴍ ᴀʟᴡᴀʏs ᴊᴜsᴛ ᴏɴᴇ ᴍᴇssᴀɢᴇ ᴀᴡᴀʏ. "
+    "ᴛʀᴇᴀᴛ ᴘᴇɴᴅɪɴɢ ʜᴀɪ ʏᴀᴀᴅ ʀᴀᴋʜɴᴀ! 🍕✨ ||"
+)
 
-    if (current_time - last_reply_time) < AFK_COOLDOWN:
-        return
+SCAN_STEPS = [
+    "`[▓░░░░] 20%` sᴄᴀɴɴɪɴɢ ᴛᴀɴᴜ...",
+    "`[▓▓░░░] 45%` ᴄʜᴇᴄᴋɪɴɢ ᴅɪᴍᴀᴀɢ... `ɴᴏᴛ ғᴏᴜɴᴅ` 😂",
+    "`[▓▓▓░░] 70%` ᴅʀᴀᴍᴀ ʟᴇᴠᴇʟ... `99%` 🔥",
+    "`[▓▓▓▓░] 90%` ᴠɪʙᴇ & ғʀɪᴇɴᴅsʜɪᴘ... `ᴛᴏᴘ ᴛɪᴇʀ` ✨",
+    "`[▓▓▓▓▓] 100%` ʀᴇsᴜʟᴛ: `ᴄᴇʀᴛɪғɪᴇᴅ ᴄʜᴜᴅᴀɪʟ 🏅`\nʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴀɴᴜ!",
+]
 
-    AFK_USERS[user_id] = current_time
+JHOOTH_STEPS = [
+    "ᴛᴜ ʙᴀʜᴜᴛ ᴍᴀᴛᴜʀᴇ, sᴇʀɪᴏᴜs ᴀᴜʀ sᴀᴍᴀᴊʜᴅᴀᴀʀ ʜᴀɪ...",
+    "ᴛᴜ ʙᴀʜᴜᴛ ᴍᴀᴛᴜʀᴇ, sᴇʀɪᴏᴜs ᴀᴜʀ...",
+    "ᴛᴜ ʙᴀʜᴜᴛ ᴍᴀᴛᴜʀᴇ...",
+    "...sᴏʀʀʏ, ᴊʜᴏᴏᴛ ɴᴀʜɪ ʙᴏʟ ᴘᴀʏᴀ 😂",
+    "...sᴏʀʀʏ, ᴊʜᴏᴏᴛ ɴᴀʜɪ ʙᴏʟ ᴘᴀʏᴀ 😂\nʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴄʜᴜᴅᴀɪʟ! 👑",
+]
 
-    elapsed_seconds = int(current_time - AFK_START_TIME)
-    away_for_str = get_readable_time(elapsed_seconds)
+FIREWORK_STEPS = [
+    "🌌 🌌 🌌 🌌 🌌\n🌌 🌌 🚀 🌌 🌌",
+    "🌌 🌌 🚀 🌌 🌌\n🌌 🌌 ✨ 🌌 🌌",
+    "✨ 🎆 💥 🎆 ✨\n🌌 ✨ 🎂 ✨ 🌌",
+    "🎉 ✨ 🎆 ✨ 🎉\n✨ 🎂 👑 🎂 ✨\nʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴛᴀɴᴜ!",
+    "🎆 🎉 ✨ 🎉 🎆\nʜᴀᴘᴘʏ ʙɪʀᴛʜᴅᴀʏ ᴄʜᴜᴅᴀɪʟ 👑🎂",
+]
 
-    reply_text = (
-        "ɪ ᴀᴍ ᴏғғʟɪɴᴇ ʀɪɢʜᴛ ɴᴏᴡ, ɪ ᴡɪʟʟ ᴄᴏᴍᴇ ᴏɴʟɪɴᴇ ᴀɴᴅ ʀᴇᴘʟʏ. 🕒\n\n"
-        f"⏱️ **ᴀᴡᴀʏ ғᴏʀ :** `{away_for_str}`\n"
-        f"📝 **ʀᴇᴀsᴏɴ :** `{AFK_REASON}`"
+
+async def send_bonus_finale(client, chat_id: int):
+    # 1. Live Chudail Scanner (3 sec slow edits)
+    scan_msg = await client.send_message(
+        chat_id, SCAN_STEPS[0], parse_mode=enums.ParseMode.MARKDOWN
+    )
+    for step in SCAN_STEPS[1:]:
+        await asyncio.sleep(3)
+        try:
+            await scan_msg.edit_text(step, parse_mode=enums.ParseMode.MARKDOWN)
+        except Exception:
+            pass
+
+    # 2. Backspace / Jhooth Animation (3 sec slow edits)
+    await asyncio.sleep(3)
+    jhooth_msg = await client.send_message(chat_id, JHOOTH_STEPS[0])
+    for frame in JHOOTH_STEPS[1:]:
+        await asyncio.sleep(3)
+        try:
+            await jhooth_msg.edit_text(frame)
+        except Exception:
+            pass
+
+    # 3. Fun Birthday Poll (safe try/except — fail ho to aage na ruke)
+    await asyncio.sleep(3)
+    try:
+        await client.send_poll(
+            chat_id,
+            question="ʙɪʀᴛʜᴅᴀʏ ᴘᴀʀᴛʏ ᴋᴀʙ ᴍɪʟ ʀᴀʜɪ ʜᴀɪ? 🎂",
+            options=["ᴋᴀʟ ᴘᴀᴋᴋᴀ 🍕", "ɪs ᴡᴇᴇᴋᴇɴᴅ 🎉", "ᴍᴀɪɴ ᴋᴀɴᴊᴏᴏs ʜᴏᴏɴ 😂"],
+            is_anonymous=False,
+        )
+    except Exception as e:
+        print(f"⚠️ Poll failed in chat {chat_id}: {e}")
+
+    # 4. Interactive Password / Reply-Trigger
+    await asyncio.sleep(3)
+    event = asyncio.Event()
+    WAITING_FOR_REPLY[chat_id] = event
+    await client.send_message(
+        chat_id,
+        "ʟᴀsᴛ sᴜʀᴘʀɪsᴇ ᴜɴʟᴏᴄᴋ ᴋᴀʀɴᴇ ᴋᴇ ʟɪʏᴇ ᴇᴋ sɪᴍᴘʟᴇ sᴀᴡᴀᴀʟ:\n"
+        "ᴋʏᴀ ᴛᴜ ᴄʜᴜᴅᴀɪʟ ʜᴀɪ? (ʀᴇᴘʟʏ ᴍᴇɪɴ 'ʜᴀᴀɴ' ʏᴀ 'ɴᴀʜɪ' ʟɪᴋʜ)",
     )
     try:
-        sent_reply = await message.reply_text(reply_text)
-        asyncio.create_task(delete_after_delay(sent_reply, delay=120))
-    except Exception:
-        pass
+        await asyncio.wait_for(event.wait(), timeout=300)
+    except asyncio.TimeoutError:
+        WAITING_FOR_REPLY.pop(chat_id, None)
+
+    # 5. Mini Emoji Fireworks / Cake Animation (2.5 sec slow edits)
+    await asyncio.sleep(2)
+    fw_msg = await client.send_message(chat_id, FIREWORK_STEPS[0])
+    for frame in FIREWORK_STEPS[1:]:
+        await asyncio.sleep(2.5)
+        try:
+            await fw_msg.edit_text(frame)
+        except Exception:
+            pass
 
 
-# ================= DUMMY WEB SERVER (RENDER 24/7) =================
+# ================= INSTANT .bday COMMAND =================
+@app.on_message(filters.me & filters.regex(r"^\.bday$"), group=0)
+async def birthday_instant(client, message):
+    chat_id = message.chat.id
+    await message.delete()
+
+    if chat_id in ACTIVE_BDAY_CHATS:
+        print(f"⚠️ .bday already running in {chat_id}, ignoring duplicate.")
+        return
+
+    ACTIVE_BDAY_CHATS.add(chat_id)
+    try:
+        # Phase 0: Intro
+        intro_msg = None
+        for text in INTRO_STEPS:
+            if intro_msg is None:
+                intro_msg = await client.send_message(chat_id, text)
+            else:
+                try:
+                    await intro_msg.edit_text(text)
+                except Exception:
+                    pass
+            await asyncio.sleep(3)
+
+        # Phase 1: Minute Wishes
+        for text in MINUTE_WISHES:
+            await client.send_message(chat_id, text, parse_mode=enums.ParseMode.MARKDOWN)
+            await asyncio.sleep(1.5)
+
+        # Phase 2: Fast Wishes
+        for text in FAST_WISHES:
+            await client.send_message(chat_id, text)
+            await asyncio.sleep(1)
+
+        # Phase 3: 10s -> 1s (alag-alag messages)
+        for text in FINAL_COUNTDOWN:
+            await client.send_message(chat_id, text)
+            await asyncio.sleep(0.8)
+
+        # Phase 4: Finale + Pin + Reaction + Spoiler
+        final_msg = await client.send_message(
+            chat_id, FINAL_MESSAGE, parse_mode=enums.ParseMode.MARKDOWN
+        )
+        try:
+            await client.pin_chat_message(chat_id, final_msg.id, disable_notification=True)
+        except Exception:
+            pass
+        try:
+            await client.send_reaction(chat_id, final_msg.id, "🎉")
+        except Exception:
+            pass
+
+        await asyncio.sleep(3)
+        await client.send_message(
+            chat_id, SPOILER_MESSAGE, parse_mode=enums.ParseMode.MARKDOWN
+        )
+
+        if VOICE_NOTE_MSG_ID:
+            await asyncio.sleep(2)
+            vn = await client.get_messages("me", VOICE_NOTE_MSG_ID)
+            if vn and vn.voice:
+                await client.send_voice(chat_id, vn.voice.file_id)
+
+        # Phase 5: Scanner + Jhooth + Safe Poll + Password + Fireworks
+        await asyncio.sleep(3)
+        await send_bonus_finale(client, chat_id)
+    finally:
+        ACTIVE_BDAY_CHATS.discard(chat_id)
+        WAITING_FOR_REPLY.pop(chat_id, None)
+
+
+# ================= PASSWORD REPLY-TRIGGER =================
+@app.on_message(filters.private & filters.text & ~filters.regex(r"^\."), group=1)
+async def handle_password_reply(client, message):
+    chat_id = message.chat.id
+    if chat_id not in WAITING_FOR_REPLY:
+        return
+
+    txt = message.text.strip().lower()
+    if txt in ("haan", "ha", "haa", "yes", "y", "hn"):
+        event = WAITING_FOR_REPLY.pop(chat_id)
+        await message.reply_text("✅ ᴀᴄᴄᴇss ɢʀᴀɴᴛᴇᴅ! ᴄᴏɴғᴇssɪᴏɴ sᴀᴠᴇᴅ ғᴏʀᴇᴠᴇʀ 😂")
+        event.set()
+    elif txt in ("nahi", "no", "na", "nope", "n", "nhi"):
+        await message.reply_text("ᴊʜᴏᴏᴛ ʙᴏʟɴᴀ ʙᴀɴᴅ ᴋᴀʀ 😒 sᴀᴄʜ ʟɪᴋʜ, ᴛᴀʙʜɪ ᴜɴʟᴏᴄᴋ ʜᴏɢᴀ!")
+
+
+# ================= DUMMY WEB SERVER (RENDER) =================
 async def start_web_server():
     port = int(os.getenv("PORT", "8080"))
 
@@ -402,12 +306,11 @@ async def start_web_server():
         await server.serve_forever()
 
 
-# ================= MAIN RUNNER =================
 async def main():
     asyncio.create_task(start_web_server())
     await app.start()
     me = await app.get_me()
-    print(f"✅ Userbot started as {me.first_name} (@{me.username})")
+    print(f"✅ Birthday Userbot started as {me.first_name} (@{me.username})")
     await idle()
     await app.stop()
 
