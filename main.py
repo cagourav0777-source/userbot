@@ -1,7 +1,6 @@
 import asyncio
 import os
-import time
-from datetime import datetime, timezone, timedelta
+from datetime import timezone, timedelta
 
 # Python 3.12 / 3.14 loop setup
 loop = asyncio.new_event_loop()
@@ -16,7 +15,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 API_ID = int(os.getenv("API_ID", "0"))
 API_HASH = os.getenv("API_HASH", "").strip()
 SESSION_STRING = (
-    os.getenv("SESSION_STRING") or os.getenv("STRING_STRING") or os.getenv("STRING_SESSION") or ""
+    os.getenv("SESSION_STRING") or os.getenv("STRING_SESSION") or ""
 ).strip().strip('"').strip("'").strip("`")
 
 if not API_ID or not API_HASH:
